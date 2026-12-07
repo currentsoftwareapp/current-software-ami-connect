@@ -26,6 +26,8 @@ def map_reading(reading: float, original_unit_of_measure: str) -> Tuple[float, s
             | GeneralMeterUnitOfMeasure.GALLONS
         ):
             multiplier = 0.133680546  # 1 / 7.48052
+        case GeneralMeterUnitOfMeasure.HUNDRED_GALLON:
+            multiplier = 13.3680546  # 100 * 1 / 7.48052
         case GeneralMeterUnitOfMeasure.KILO_GALLON:
             multiplier = 133.680546  # 1000 * 1 / 7.48052
         case _:
