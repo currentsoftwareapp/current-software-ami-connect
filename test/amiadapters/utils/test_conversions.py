@@ -32,6 +32,11 @@ class TestMapReading(BaseTestCase):
         self.assertAlmostEqual(value, 668.405, delta=0.01)
         self.assertEqual(unit, "CF")
 
+    def test_valid_hundred_gallon_conversion(self):
+        value, unit = map_reading(1139.4, "100 GAL")
+        self.assertAlmostEqual(value, 15231.56, delta=0.01)
+        self.assertEqual(unit, "CF")
+
     def test_none_reading(self):
         value, unit = map_reading(None, "CCF")
         self.assertIsNone(value)

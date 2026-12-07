@@ -137,6 +137,7 @@ class GeneralMeterUnitOfMeasure:
     GAL = "GAL"
     GALLON = "GALLON"
     GALLONS = "GALLONS"
+    HUNDRED_GALLON = "100 GAL"
     KILO_GALLON = "KGAL"
 
 
