@@ -47,6 +47,13 @@ class BaseAMIStorageSink(ABC):
     def exec_postprocessor(self, run_id: str, min_date: datetime, max_date: datetime):
         pass
 
+    def verify_meter_alerts_visible(self) -> bool:
+        """
+        Checks that meter alerts written by exec_postprocessor are visible to a new
+        connection. Sinks with nothing to verify return True.
+        """
+        return True
+
 
 class BaseAMIDataQualityCheck(ABC):
     """

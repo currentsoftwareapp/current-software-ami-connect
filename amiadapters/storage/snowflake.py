@@ -29,6 +29,14 @@ READINGS_TABLE_NAME = "readings"
 METERS_TABLE_NAME = "meters"
 METER_ALERTS_TABLE_NAME = "meter_alerts"
 
+# Mirrors the query the Utility Billing app runs when notifying about meter alerts
+NOTIFIABLE_ALERT_TYPES = ("continuous_flow", "high_daily_usage_for_contact_person")
+ACTIVE_ALERTS_SQL = f"""
+    SELECT id, device_id, alert_type FROM {METER_ALERTS_TABLE_NAME}
+    WHERE org_id = ? AND alert_type IN ({", ".join("?" for _ in NOTIFIABLE_ALERT_TYPES)})
+    AND end_time IS NULL
+"""
+
 
 class RawSnowflakeTableLoader(ABC):
     """
@@ -451,6 +459,38 @@ class SnowflakeStorageSink(BaseAMIStorageSink):
             self._upsert_account_level_daily_usage_threshold_alerts(
                 conn, min_date, max_date, self.org_id
             )
+
+    def verify_meter_alerts_visible(self) -> bool:
+        """
+        Queries active meter alerts on a brand-new connection, as the Utility Billing app does,
+        and logs the ids of the alerts that are visible.
+
+        Returns True if the query succeeded. Never raises; failures are logged and return False.
+        """
+        try:
+            conn = self.sink_config.connection()
+            try:
+                cursor = conn.cursor()
+                try:
+                    cursor.execute(
+                        ACTIVE_ALERTS_SQL, (self.org_id, *NOTIFIABLE_ALERT_TYPES)
+                    )
+                    rows = cursor.fetchall()
+                finally:
+                    cursor.close()
+            finally:
+                conn.close()
+        except Exception:
+            logger.exception(
+                f"Failed to query visible meter alerts for org_id {self.org_id}"
+            )
+            return False
+
+        logger.info(
+            f"Meter alerts visible on new connection for org_id {self.org_id}: "
+            f"{len(rows)} active alerts, ids {sorted(row[0] for row in rows)}"
+        )
+        return True
 
     def _upsert_continuous_flow_alerts(
         self,

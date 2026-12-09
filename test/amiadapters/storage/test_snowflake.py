@@ -1,5 +1,6 @@
 import datetime
 import json
+import logging
 import re
 from unittest.mock import Mock
 
@@ -388,3 +389,45 @@ class TestSnowflakeStorageSink(BaseTestCase):
             reads[1].flowtime,
             oldest_flowtime,
         )
+
+
+class TestVerifyMeterAlertsVisible(BaseTestCase):
+
+    def setUp(self):
+        self.sink_config = Mock()
+        self.sink = SnowflakeStorageSink(
+            "org-id",
+            pytz.timezone("Africa/Algiers"),
+            self.sink_config,
+            BEACON_RAW_SNOWFLAKE_LOADER,
+            MeterAlertConfiguration(
+                daily_high_usage_threshold=1000, daily_high_usage_unit="CF"
+            ),
+            NOOP_METRICS,
+        )
+
+    def test_logs_visible_alert_ids_and_closes_connection(self):
+        conn = Mock()
+        conn.cursor.return_value.fetchall.return_value = [
+            (2, "d2", "continuous_flow"),
+            (1, "d1", "continuous_flow"),
+        ]
+        self.sink_config.connection.return_value = conn
+        logging.disable(logging.NOTSET)
+        self.addCleanup(logging.disable, logging.CRITICAL)
+        with self.assertLogs("amiadapters.storage.snowflake", level="INFO") as logs:
+            self.assertTrue(self.sink.verify_meter_alerts_visible())
+        self.assertIn("[1, 2]", logs.output[0])
+        conn.cursor.return_value.execute.assert_called_once()
+        conn.close.assert_called_once()
+
+    def test_connection_error_does_not_raise(self):
+        self.sink_config.connection.side_effect = RuntimeError("boom")
+        self.assertFalse(self.sink.verify_meter_alerts_visible())
+
+    def test_query_error_closes_connection(self):
+        conn = Mock()
+        conn.cursor.return_value.execute.side_effect = RuntimeError("boom")
+        self.sink_config.connection.return_value = conn
+        self.assertFalse(self.sink.verify_meter_alerts_visible())
+        conn.close.assert_called_once()

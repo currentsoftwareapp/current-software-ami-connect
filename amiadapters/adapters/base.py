@@ -306,6 +306,12 @@ class BaseAMIAdapter(ABC):
             # Now that data is loaded, trigger meter alert notifications in the
             # Utility Billing app via Inngest.
             if self.pipeline_configuration.should_publish_load_finished_events:
+                # The event is published even if verification fails so the notification trigger isn't dropped
+                for sink in self.storage_sinks:
+                    try:
+                        sink.verify_meter_alerts_visible()
+                    except Exception:
+                        logger.exception("Meter alert verification raised unexpectedly")
                 logger.info("Publishing meter alert notify event")
                 event_publisher = InngestEventPublisher(
                     event_api_url=self.pipeline_configuration.inngest_event_api_url,
