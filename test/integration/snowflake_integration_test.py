@@ -583,6 +583,97 @@ class TestSnowflakeDailyUsageThresholdAlerts(BaseSnowflakeIntegrationTestCase):
 
         self._assert_num_rows(self.test_meter_alerts_table, 1)
 
+    def test_high_daily_usage_alert_detected_next_day_from_late_day_usage_is_active_then_closes(
+        self,
+    ):
+        self._assert_num_rows(self.test_meter_alerts_table, 0)
+        device_id = "late_usage_device"
+
+        day = datetime.datetime(2026, 12, 6, tzinfo=pytz.UTC)
+        # Usage on `day` is low until the evening, so the threshold is only crossed late in the day.
+        self._insert_reading_streak(device_id, day, 18, 0.1)
+        self._insert_reading_streak(
+            device_id,
+            day + datetime.timedelta(hours=18),
+            6,
+            5,
+            insert_leading_zero=False,
+        )
+        # The next day's run sees `day` as complete, but its own day is still partial.
+        self._insert_reading_streak(
+            device_id,
+            day + datetime.timedelta(days=1),
+            18,
+            0.1,
+            insert_leading_zero=False,
+        )
+
+        self.snowflake_sink._upsert_daily_usage_threshold_alerts(
+            self.conn,
+            day - datetime.timedelta(days=1),
+            day + datetime.timedelta(days=1, hours=17, minutes=30),
+            org_id="org1",
+            meter_alerts_table_name=self.test_meter_alerts_table,
+            readings_table_name=self.test_readings_table,
+        )
+
+        self._assert_num_rows(self.test_meter_alerts_table, 1)
+        self.cs.execute(f"SELECT end_time FROM {self.test_meter_alerts_table}")
+        self.assertIsNone(self.cs.fetchone()[0])  # Must not be closed on arrival
+
+        # Once the day after the streak is complete and under the threshold, the alert closes.
+        self._insert_reading_streak(
+            device_id,
+            day + datetime.timedelta(days=1, hours=18),
+            6 + 12,
+            0.1,
+            insert_leading_zero=False,
+        )
+        self.snowflake_sink._upsert_daily_usage_threshold_alerts(
+            self.conn,
+            day - datetime.timedelta(days=1),
+            day + datetime.timedelta(days=2, hours=12),
+            org_id="org1",
+            meter_alerts_table_name=self.test_meter_alerts_table,
+            readings_table_name=self.test_readings_table,
+        )
+        self._assert_num_rows(self.test_meter_alerts_table, 1)
+        self.cs.execute(f"SELECT end_time FROM {self.test_meter_alerts_table}")
+        self.assertEqual(self.cs.fetchone()[0], day + datetime.timedelta(days=1))
+
+    def test_alert_closes_on_later_low_day_after_day_with_no_reads(self):
+        device_id = "gap_then_low_device"
+        day = datetime.datetime(2026, 12, 1, tzinfo=pytz.UTC)
+        self._insert_reading_streak(device_id, day, 24, 100)
+        # No reads on the day after the streak, so it can't confirm the streak ended.
+        run_end = day + datetime.timedelta(days=2, hours=12)
+        self.snowflake_sink._upsert_daily_usage_threshold_alerts(
+            self.conn,
+            day - datetime.timedelta(days=1),
+            run_end,
+            org_id="org1",
+            meter_alerts_table_name=self.test_meter_alerts_table,
+            readings_table_name=self.test_readings_table,
+        )
+        self.cs.execute(f"SELECT end_time FROM {self.test_meter_alerts_table}")
+        self.assertIsNone(self.cs.fetchone()[0])
+
+        # A full low day with reads two days later does.
+        self._insert_reading_streak(
+            device_id, day + datetime.timedelta(days=2), 24, 0.1
+        )
+        self.snowflake_sink._upsert_daily_usage_threshold_alerts(
+            self.conn,
+            day - datetime.timedelta(days=1),
+            day + datetime.timedelta(days=3, hours=12),
+            org_id="org1",
+            meter_alerts_table_name=self.test_meter_alerts_table,
+            readings_table_name=self.test_readings_table,
+        )
+        self._assert_num_rows(self.test_meter_alerts_table, 1)
+        self.cs.execute(f"SELECT end_time FROM {self.test_meter_alerts_table}")
+        self.assertIsNotNone(self.cs.fetchone()[0])
+
 
 class TestSnowflakeHighDailyUsageForContactPersonAlerts(
     BaseSnowflakeIntegrationTestCase
@@ -743,6 +834,104 @@ class TestSnowflakeHighDailyUsageForContactPersonAlerts(
         )
 
         self._assert_num_rows(self.test_meter_alerts_table, 0)
+
+    def test_account_level_alert_detected_next_day_from_late_day_usage_is_active_then_closes(
+        self,
+    ):
+        self._assert_num_rows(self.test_meter_alerts_table, 0)
+        device_id = "late_usage_device"
+        self._set_thresholds(
+            {device_id: AccountHighUsageThreshold(threshold=10, unit="CF")}
+        )
+
+        day = datetime.datetime(2026, 12, 6, tzinfo=pytz.UTC)
+        # Usage on `day` is low until the evening, so the threshold is only crossed late in the day.
+        self._insert_reading_streak(device_id, day, 18, 0.1)
+        self._insert_reading_streak(
+            device_id,
+            day + datetime.timedelta(hours=18),
+            6,
+            5,
+            insert_leading_zero=False,
+        )
+        # The next day's run sees `day` as complete, but its own day is still partial.
+        self._insert_reading_streak(
+            device_id,
+            day + datetime.timedelta(days=1),
+            18,
+            0.1,
+            insert_leading_zero=False,
+        )
+
+        self.snowflake_sink._upsert_account_level_daily_usage_threshold_alerts(
+            self.conn,
+            day - datetime.timedelta(days=1),
+            day + datetime.timedelta(days=1, hours=17, minutes=30),
+            org_id="org1",
+            meter_alerts_table_name=self.test_meter_alerts_table,
+            readings_table_name=self.test_readings_table,
+        )
+
+        self._assert_num_rows(self.test_meter_alerts_table, 1)
+        self.cs.execute(f"SELECT end_time FROM {self.test_meter_alerts_table}")
+        self.assertIsNone(self.cs.fetchone()[0])  # Must not be closed on arrival
+
+        # Once the day after the streak is complete and under the threshold, the alert closes.
+        self._insert_reading_streak(
+            device_id,
+            day + datetime.timedelta(days=1, hours=18),
+            6 + 12,
+            0.1,
+            insert_leading_zero=False,
+        )
+        self.snowflake_sink._upsert_account_level_daily_usage_threshold_alerts(
+            self.conn,
+            day - datetime.timedelta(days=1),
+            day + datetime.timedelta(days=2, hours=12),
+            org_id="org1",
+            meter_alerts_table_name=self.test_meter_alerts_table,
+            readings_table_name=self.test_readings_table,
+        )
+        self._assert_num_rows(self.test_meter_alerts_table, 1)
+        self.cs.execute(f"SELECT end_time FROM {self.test_meter_alerts_table}")
+        self.assertEqual(self.cs.fetchone()[0], day + datetime.timedelta(days=1))
+
+    def test_account_level_alert_closes_on_later_low_day_after_day_with_no_reads(self):
+        device_id = "account_gap_then_low_device"
+        self._set_thresholds(
+            {device_id: AccountHighUsageThreshold(threshold=10, unit="CF")}
+        )
+        day = datetime.datetime(2026, 12, 1, tzinfo=pytz.UTC)
+        self._insert_reading_streak(device_id, day, 24, 100)
+
+        # No reads on the day after the streak, so it can't confirm the streak ended.
+        self.snowflake_sink._upsert_account_level_daily_usage_threshold_alerts(
+            self.conn,
+            day - datetime.timedelta(days=1),
+            day + datetime.timedelta(days=2, hours=12),
+            org_id="org1",
+            meter_alerts_table_name=self.test_meter_alerts_table,
+            readings_table_name=self.test_readings_table,
+        )
+        self._assert_num_rows(self.test_meter_alerts_table, 1)
+        self.cs.execute(f"SELECT end_time FROM {self.test_meter_alerts_table}")
+        self.assertIsNone(self.cs.fetchone()[0])
+
+        # A full low day with reads two days later does.
+        self._insert_reading_streak(
+            device_id, day + datetime.timedelta(days=2), 24, 0.1
+        )
+        self.snowflake_sink._upsert_account_level_daily_usage_threshold_alerts(
+            self.conn,
+            day - datetime.timedelta(days=1),
+            day + datetime.timedelta(days=3, hours=12),
+            org_id="org1",
+            meter_alerts_table_name=self.test_meter_alerts_table,
+            readings_table_name=self.test_readings_table,
+        )
+        self._assert_num_rows(self.test_meter_alerts_table, 1)
+        self.cs.execute(f"SELECT end_time FROM {self.test_meter_alerts_table}")
+        self.assertIsNotNone(self.cs.fetchone()[0])
 
 
 class TestSnowflakeContinuousFlowAlerts(BaseSnowflakeIntegrationTestCase):
