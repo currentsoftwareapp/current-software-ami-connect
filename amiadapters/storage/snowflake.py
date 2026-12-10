@@ -774,14 +774,22 @@ class SnowflakeStorageSink(BaseAMIStorageSink):
                 AND interval_value IS NOT NULL
                 GROUP BY org_id
             ),
-            -- Finally, determine if the alert is active by looking at the latest reading for the device and checking
-            -- if it falls within the alert window.
+            -- For each device, the most recent fully elapsed day (before the day of this run) that has readings and
+            -- whose total usage is at or under the threshold. The day of this run is always partial, so it never counts.
+            latest_low_day AS (
+                SELECT org_id, device_id, MAX(usage_date::date) AS low_day
+                FROM daily_usage
+                WHERE total_daily_usage <= ?
+                AND usage_date::date < ?::date
+                GROUP BY org_id, device_id
+            ),
+            -- Finally, determine if the alert is active. An alert is inactive only if a full day with readings and usage
+            -- under the threshold has occurred after the first day of its streak.
             new_alerts_with_status AS (
                 SELECT
                     s.*,
                     (
-                        -- Device's most recent read falls within the alert window
-                        m.last_flowtime <= s.new_alert_end
+                        NOT COALESCE(l.low_day > s.new_alert_start::date, false)
                         -- Accounts for case where device's most recent read triggered the alert, then device stopped reporting
                         AND (
                             o.max_flowtime IS NULL
@@ -809,6 +817,9 @@ class SnowflakeStorageSink(BaseAMIStorageSink):
                     ) = 1
                 ) m on s.org_id = m.org_id and s.device_id = m.device_id
                 LEFT JOIN org_latest_read o ON s.org_id = o.org_id
+                LEFT JOIN latest_low_day l
+                    ON s.org_id = l.org_id
+                    AND s.device_id = l.device_id
             )
             select * from new_alerts_with_status
             ;
@@ -821,6 +832,8 @@ class SnowflakeStorageSink(BaseAMIStorageSink):
                 max_date,
                 converted_daily_high_daily_usage_threshold,
                 org_id,
+                converted_daily_high_daily_usage_threshold,
+                max_date.date(),
                 MeterAlertSource.CURRENT,
             ),
         )
@@ -971,14 +984,24 @@ class SnowflakeStorageSink(BaseAMIStorageSink):
                 AND interval_value IS NOT NULL
                 GROUP BY org_id
             ),
-            -- Finally, determine if the alert is active by looking at the latest reading for the device and checking
-            -- if it falls within the alert window.
+            -- For each device, the most recent fully elapsed day (before the day of this run) that has readings and
+            -- whose total usage is at or under the threshold. The day of this run is always partial, so it never counts.
+            latest_low_day AS (
+                SELECT du.org_id, du.device_id, MAX(du.usage_date::date) AS low_day
+                FROM daily_usage du
+                JOIN {threshold_stage_table} t
+                    ON t.org_id = du.org_id AND t.device_id = du.device_id
+                WHERE du.total_daily_usage <= t.threshold_cf
+                AND du.usage_date::date < ?::date
+                GROUP BY du.org_id, du.device_id
+            ),
+            -- Finally, determine if the alert is active. An alert is inactive only if a full day with readings and usage
+            -- under the threshold has occurred after the first day of its streak.
             new_alerts_with_status AS (
                 SELECT
                     s.*,
                     (
-                        -- Device's most recent read falls within the alert window
-                        m.last_flowtime <= s.new_alert_end
+                        NOT COALESCE(l.low_day > s.new_alert_start::date, false)
                         -- Accounts for case where device's most recent read triggered the alert, then device stopped reporting
                         AND (
                             o.max_flowtime IS NULL
@@ -1006,6 +1029,9 @@ class SnowflakeStorageSink(BaseAMIStorageSink):
                     ) = 1
                 ) m on s.org_id = m.org_id and s.device_id = m.device_id
                 LEFT JOIN org_latest_read o ON s.org_id = o.org_id
+                LEFT JOIN latest_low_day l
+                    ON s.org_id = l.org_id
+                    AND s.device_id = l.device_id
             )
             select * from new_alerts_with_status
             ;
@@ -1017,6 +1043,7 @@ class SnowflakeStorageSink(BaseAMIStorageSink):
                 min_date,
                 max_date,
                 org_id,
+                max_date.date(),
                 MeterAlertSource.CURRENT,
             ),
         )
