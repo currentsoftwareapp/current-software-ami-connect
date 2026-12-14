@@ -1115,6 +1115,10 @@ class SnowflakeStorageSink(BaseAMIStorageSink):
             MERGE INTO {meter_alerts_table_name} existing
             USING {stage_table_name} stage
             ON existing.id = stage.matching_existing_alert_id
+            -- existing alert is closed and the incoming alert doesn't extend past its end, e.g. reprocessing
+            -- a narrow range inside it. Keep the end time.
+            WHEN MATCHED AND existing.end_time IS NOT NULL AND stage.new_alert_end <= existing.end_time THEN UPDATE SET
+                existing.start_time = LEAST(existing.start_time, stage.new_alert_start)
             -- still active
             WHEN MATCHED AND stage.is_active = true THEN UPDATE SET
                 existing.start_time = LEAST(existing.start_time, stage.new_alert_start),

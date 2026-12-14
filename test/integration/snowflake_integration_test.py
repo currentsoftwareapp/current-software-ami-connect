@@ -519,8 +519,8 @@ class TestSnowflakeDailyUsageThresholdAlerts(BaseSnowflakeIntegrationTestCase):
         self.cs.execute(
             f"SELECT alert_type, start_time, end_time FROM {self.test_meter_alerts_table}"
         )
-        alert = self.cs.fetchone()
-        print(alert)
+        original_alert = self.cs.fetchone()
+        self.assertIsNotNone(original_alert[2])  # Closed by the low usage day
 
         # Run function again on middle of streak, should get same alert
         self.snowflake_sink._upsert_daily_usage_threshold_alerts(
@@ -535,8 +535,8 @@ class TestSnowflakeDailyUsageThresholdAlerts(BaseSnowflakeIntegrationTestCase):
         self.cs.execute(
             f"SELECT alert_type, start_time, end_time FROM {self.test_meter_alerts_table}"
         )
-        alert = self.cs.fetchone()
-        print(alert)
+        # The narrow range doesn't see the day that closed the alert, but must not reopen or shorten it
+        self.assertEqual(self.cs.fetchone(), original_alert)
 
     def test_gap_in_usage_creates_two_alerts(self):
         device_id = "gap_device"
@@ -987,6 +987,49 @@ class TestSnowflakeHighDailyUsageForContactPersonAlerts(
             f"SELECT count(*) FROM {self.test_meter_alerts_table} WHERE end_time IS NULL"
         )
         self.assertEqual(self.cs.fetchone()[0], 1)
+
+    def test_account_level_alert_reprocessing_range_inside_closed_alert_keeps_it_closed(
+        self,
+    ):
+        device_id = "account_reprocess_device"
+        self._set_thresholds(
+            {device_id: AccountHighUsageThreshold(threshold=10, unit="CF")}
+        )
+        start_streak = datetime.datetime(2026, 12, 1, tzinfo=pytz.UTC)
+        self._insert_reading_streak(device_id, start_streak, 24 * 4, 100)
+        self._insert_reading_streak(
+            device_id, start_streak + datetime.timedelta(days=4), 24, 0.01
+        )
+        kwargs = dict(
+            org_id="org1",
+            meter_alerts_table_name=self.test_meter_alerts_table,
+            readings_table_name=self.test_readings_table,
+        )
+
+        self.snowflake_sink._upsert_account_level_daily_usage_threshold_alerts(
+            self.conn,
+            start_streak - datetime.timedelta(days=1),
+            start_streak + datetime.timedelta(days=5),
+            **kwargs,
+        )
+        self.cs.execute(
+            f"SELECT start_time, end_time FROM {self.test_meter_alerts_table}"
+        )
+        original_alert = self.cs.fetchone()
+        self.assertIsNotNone(original_alert[1])
+
+        # Narrow range inside the streak doesn't see the day that closed it
+        self.snowflake_sink._upsert_account_level_daily_usage_threshold_alerts(
+            self.conn,
+            start_streak + datetime.timedelta(days=1),
+            start_streak + datetime.timedelta(days=2),
+            **kwargs,
+        )
+        self._assert_num_rows(self.test_meter_alerts_table, 1)
+        self.cs.execute(
+            f"SELECT start_time, end_time FROM {self.test_meter_alerts_table}"
+        )
+        self.assertEqual(self.cs.fetchone(), original_alert)
 
 
 class TestSnowflakeContinuousFlowAlerts(BaseSnowflakeIntegrationTestCase):
