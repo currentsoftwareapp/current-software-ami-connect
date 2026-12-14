@@ -418,7 +418,7 @@ class TestSnowflakeDailyUsageThresholdAlerts(BaseSnowflakeIntegrationTestCase):
         # high_usage_device had high usage 5 days ago with no reads since.
         # other_device has reads up to now, so org max is now.
         # The high_usage_device's last read is only 5 days older than org max — within
-        # the 14-day staleness threshold — so the alert should remain active.
+        # the staleness threshold — so the alert should remain active.
         streak_start = self.now - datetime.timedelta(days=5)
         self._insert_reading_streak(high_usage_device, streak_start, 24, 100)
 
@@ -673,6 +673,31 @@ class TestSnowflakeDailyUsageThresholdAlerts(BaseSnowflakeIntegrationTestCase):
         self._assert_num_rows(self.test_meter_alerts_table, 1)
         self.cs.execute(f"SELECT end_time FROM {self.test_meter_alerts_table}")
         self.assertIsNotNone(self.cs.fetchone()[0])
+
+    def test_streaks_separated_by_day_with_no_reads_leave_one_open_alert(self):
+        device_id = "missing_day_device"
+        day = datetime.datetime(2026, 12, 1, tzinfo=pytz.UTC)
+        # High usage on days 1 and 3, no reads on day 2.
+        self._insert_reading_streak(device_id, day, 24, 100)
+        self._insert_reading_streak(
+            device_id, day + datetime.timedelta(days=2), 24, 100
+        )
+
+        self.snowflake_sink._upsert_daily_usage_threshold_alerts(
+            self.conn,
+            day - datetime.timedelta(days=1),
+            day + datetime.timedelta(days=3, hours=12),
+            org_id="org1",
+            meter_alerts_table_name=self.test_meter_alerts_table,
+            readings_table_name=self.test_readings_table,
+        )
+
+        # The first streak is closed by the later day with reads, only the latest is open.
+        self._assert_num_rows(self.test_meter_alerts_table, 2)
+        self.cs.execute(
+            f"SELECT count(*) FROM {self.test_meter_alerts_table} WHERE end_time IS NULL"
+        )
+        self.assertEqual(self.cs.fetchone()[0], 1)
 
 
 class TestSnowflakeHighDailyUsageForContactPersonAlerts(
@@ -932,6 +957,36 @@ class TestSnowflakeHighDailyUsageForContactPersonAlerts(
         self._assert_num_rows(self.test_meter_alerts_table, 1)
         self.cs.execute(f"SELECT end_time FROM {self.test_meter_alerts_table}")
         self.assertIsNotNone(self.cs.fetchone()[0])
+
+    def test_account_level_streaks_separated_by_day_with_no_reads_leave_one_open_alert(
+        self,
+    ):
+        device_id = "missing_day_device"
+        self._set_thresholds(
+            {device_id: AccountHighUsageThreshold(threshold=10, unit="CF")}
+        )
+        day = datetime.datetime(2026, 12, 1, tzinfo=pytz.UTC)
+        # High usage on days 1 and 3, no reads on day 2.
+        self._insert_reading_streak(device_id, day, 24, 100)
+        self._insert_reading_streak(
+            device_id, day + datetime.timedelta(days=2), 24, 100
+        )
+
+        self.snowflake_sink._upsert_account_level_daily_usage_threshold_alerts(
+            self.conn,
+            day - datetime.timedelta(days=1),
+            day + datetime.timedelta(days=3, hours=12),
+            org_id="org1",
+            meter_alerts_table_name=self.test_meter_alerts_table,
+            readings_table_name=self.test_readings_table,
+        )
+
+        # The first streak is closed by the later day with reads, only the latest is open.
+        self._assert_num_rows(self.test_meter_alerts_table, 2)
+        self.cs.execute(
+            f"SELECT count(*) FROM {self.test_meter_alerts_table} WHERE end_time IS NULL"
+        )
+        self.assertEqual(self.cs.fetchone()[0], 1)
 
 
 class TestSnowflakeContinuousFlowAlerts(BaseSnowflakeIntegrationTestCase):
