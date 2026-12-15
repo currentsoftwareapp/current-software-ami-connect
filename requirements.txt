@@ -1,28 +1,28 @@
 certifi==2026.10.18
-charset-normalizer==3.4.9
-idna==3.18
+charset-normalizer==3.5.1
+idna==3.19
 requests==2.34.2
 urllib3==2.8.0
 black==26.10.1
 PyYAML==6.0.3
-boto3==1.43.56
+boto3==1.43.75
 paramiko==5.0.0
-oracledb==4.0.2
+oracledb==26.0.0
 sshtunnel==0.4.0
-typer==0.27.1
-snowflake-sqlalchemy==1.11.0
-python-dotenv==1.2.2
+typer==0.27.2
+snowflake-sqlalchemy==1.11.1
+python-dotenv==1.2.3
 # Installs with constraints for Airflow.
 # Keep --constraint on its own line so pip applies it globally; appended to a
 # package line it is silently ignored.
-# This is a LOCAL FORK of Apache's constraints-3.3.1/constraints-3.12.txt. See
+# This is a LOCAL FORK of Apache's constraints-3.3.2/constraints-3.12.txt. See
 # the header in that file for how to refresh it on the next Airflow bump.
---constraint constraints-3.3.1.txt
-apache-airflow==3.3.1
-apache-airflow-providers-snowflake==6.16.0
-apache-airflow-providers-amazon==9.34.0
-apache-airflow-providers-fab==3.8.0
-apache-airflow-providers-standard==1.17.0
+--constraint constraints-3.3.2.txt
+apache-airflow==3.3.2
+apache-airflow-providers-snowflake==6.18.0
+apache-airflow-providers-amazon==9.36.0
+apache-airflow-providers-fab==3.9.0
+apache-airflow-providers-standard==1.19.0
 
 # Running production Airflow
-psycopg2-binary==2.9.12
+psycopg2-binary==2.9.13

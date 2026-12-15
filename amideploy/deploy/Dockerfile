@@ -1,4 +1,4 @@
-FROM apache/airflow:3.2.1-python3.12
+FROM apache/airflow:3.3.2-python3.12
 USER root
 
 RUN apt-get update \
@@ -11,4 +11,4 @@ USER airflow
 # requirements.txt references constraints-3.X.X.txt via --constraint, so it must
 # be present in the build context alongside it.
 COPY ./repo/requirements.txt ./repo/constraints-* ./
-RUN pip install -r requirements.txt --no-cache-dir
+RUN pip install --upgrade pip --no-cache-dir && pip install -r requirements.txt --no-cache-dir
