@@ -137,7 +137,7 @@ On the EC2, install software we'll need to deploy the system:
 ```
 sudo yum install git
 sudo yum install docker
-sudo systemctl start docker
+sudo systemctl enable --now docker
 sudo curl -L "https://github.com/docker/compose/releases/latest/download/docker-compose-linux-x86_64" -o /usr/libexec/docker/cli-plugins/docker-compose
 sudo chmod +x /usr/libexec/docker/cli-plugins/docker-compose
 ```
@@ -208,3 +208,56 @@ sudo systemctl restart nginx
 ```
 
 Now you should be able to access your Airflow site in your browser using the domain name you picked. Login with the username and password we created above. Use "http", not "https".
+
+## Maintaining the server
+
+### Applying OS updates
+
+The server runs Amazon Linux 2023, which pins packages to a release version. To pick up OS security patches:
+
+1. SSH into the server:
+   ```
+   ssh -i ./airflow-key.pem ec2-user@<public hostname>
+   ```
+2. Check for a new release:
+   ```
+   /usr/bin/dnf check-release-update
+   ```
+3. Run the upgrade command it suggests, e.g.:
+   ```
+   sudo dnf upgrade --releasever=2023.12.20261211
+   ```
+4. Reboot:
+   ```
+   sudo reboot
+   ```
+   The Airflow site will be down for a few minutes and running DAGs will be killed.
+5. SSH back in and confirm everything came back on its own:
+   ```
+   docker ps
+   ```
+   You should see `airflow-scheduler`, `airflow-dag-processor`, and `airflow-apiserver` running, and the Airflow site should respond.
+
+You should not need to run any command on the server to start Docker after a reboot. If `docker ps` shows nothing is
+running, or reports that it cannot connect to the Docker daemon, see the next section.
+
+This is separate from updating Python dependencies, which are baked into the Docker image. Those only change when you run the
+**Deploy** GitHub Action with `full_restart` enabled (see the root README's "Deploying" section).
+
+### Docker must start on boot
+
+Containers use `restart: unless-stopped` in `deploy/docker-compose.yml`, so Docker restarts them itself at boot,
+but only if the Docker daemon starts at boot. Check on the server:
+
+```
+systemctl is-enabled docker
+```
+
+If it does not print `enabled`, fix it once:
+
+```
+sudo systemctl enable --now docker
+```
+
+The same applies to the other services the site depends on: `nginx` and the GitHub Actions runner (installed with `svc.sh install`)
+should both be enabled (`systemctl is-enabled nginx`).
