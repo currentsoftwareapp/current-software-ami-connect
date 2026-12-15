@@ -61,4 +61,4 @@ The config *reading/writing* logic lives in `amiadapters/configuration/` (`base.
 
 ### Notes
 
-- Airflow is installed against a **local fork** of Apache's constraints file (`constraints-3.3.1.txt`) to patch CVEs. The `--constraint` line in `requirements.txt` must stay on its own line or pip ignores it.
+- Airflow is installed against a **local fork** of Apache's constraints file (`constraints-3.3.2.txt`) to patch CVEs. The `--constraint` line in `requirements.txt` must stay on its own line or pip ignores it.
