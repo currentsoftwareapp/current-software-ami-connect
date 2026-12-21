@@ -714,26 +714,39 @@ class SnowflakeStorageSink(BaseAMIStorageSink):
             f"on readings between {min_date} and {max_date}."
         )
 
+        # Pad the lower bound by a day so the first local day in the window is complete
+        # even though the readings filter is on UTC dates.
+        query_min_date = min_date - timedelta(days=1)
+
         sql = f"""
             create or replace temporary table stage_daily_usage_thresholds
             as
             -- First, calculate daily usage totals for each device
-            WITH daily_usage AS (
+            WITH readings_localized AS (
                 SELECT
                     org_id,
                     device_id,
-                    MIN(date_trunc('day', flowtime)) AS usage_date,
-                    sum(interval_value) AS total_daily_usage
+                    interval_value,
+                    -- Convert to the org's timezone and keep its wall-clock time so days are the org's local calendar days
+                    CONVERT_TIMEZONE(?, flowtime)::timestamp_ntz AS local_flowtime
                 FROM {readings_table_name}
                 WHERE 1=1
                 and org_id = ?
                 and flowtime::date >= ?
                 and flowtime::date <= ?
+            ),
+            daily_usage AS (
+                SELECT
+                    org_id,
+                    device_id,
+                    MIN(date_trunc('day', local_flowtime)) AS usage_date,
+                    sum(interval_value) AS total_daily_usage
+                FROM readings_localized
                 GROUP BY
                     org_id,
                     device_id,
                     -- Group without timezone to account for daylight savings time boundaries when the tz offset shifts
-                    date_trunc('day', flowtime)::timestamp_ntz
+                    date_trunc('day', local_flowtime)::timestamp_ntz
             ),
             -- Create streaks of days where usage exceeds threshold by assigning a group ID to consecutive days above the threshold.
             -- The group ID is calculated by subtracting using a partition function's row number from the usage date,
@@ -827,8 +840,9 @@ class SnowflakeStorageSink(BaseAMIStorageSink):
         conn.cursor().execute(
             sql,
             (
+                self.org_timezone.zone,
                 org_id,
-                min_date,
+                query_min_date,
                 max_date,
                 converted_daily_high_daily_usage_threshold,
                 org_id,
@@ -919,26 +933,39 @@ class SnowflakeStorageSink(BaseAMIStorageSink):
             ],
         )
 
+        # Pad the lower bound by a day so the first local day in the window is complete
+        # even though the readings filter is on UTC dates.
+        query_min_date = min_date - timedelta(days=1)
+
         sql = f"""
             create or replace temporary table stage_high_daily_usage_for_account
             as
             -- First, calculate daily usage totals for each device
-            WITH daily_usage AS (
+            WITH readings_localized AS (
                 SELECT
                     org_id,
                     device_id,
-                    MIN(date_trunc('day', flowtime)) AS usage_date,
-                    sum(interval_value) AS total_daily_usage
+                    interval_value,
+                    -- Convert to the org's timezone and keep its wall-clock time so days are the org's local calendar days
+                    CONVERT_TIMEZONE(?, flowtime)::timestamp_ntz AS local_flowtime
                 FROM {readings_table_name}
                 WHERE 1=1
                 and org_id = ?
                 and flowtime::date >= ?
                 and flowtime::date <= ?
+            ),
+            daily_usage AS (
+                SELECT
+                    org_id,
+                    device_id,
+                    MIN(date_trunc('day', local_flowtime)) AS usage_date,
+                    sum(interval_value) AS total_daily_usage
+                FROM readings_localized
                 GROUP BY
                     org_id,
                     device_id,
                     -- Group without timezone to account for daylight savings time boundaries when the tz offset shifts
-                    date_trunc('day', flowtime)::timestamp_ntz
+                    date_trunc('day', local_flowtime)::timestamp_ntz
             ),
             -- Create streaks of days where usage exceeds the device's account threshold by assigning
             -- a group ID to consecutive days above the threshold.
@@ -1036,8 +1063,9 @@ class SnowflakeStorageSink(BaseAMIStorageSink):
         conn.cursor().execute(
             sql,
             (
+                self.org_timezone.zone,
                 org_id,
-                min_date,
+                query_min_date,
                 max_date,
                 org_id,
                 max_date.date(),
