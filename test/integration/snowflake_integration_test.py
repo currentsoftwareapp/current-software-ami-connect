@@ -61,6 +61,7 @@ class BaseSnowflakeIntegrationTestCase(unittest.TestCase):
             daily_high_usage_threshold=10,
             daily_high_usage_unit="CF",
         )
+        cls.snowflake_sink.org_timezone = pytz.UTC
         cls.test_meters_table = "meters_int_test"
         cls.test_readings_table = "readings_int_test"
         cls.test_meter_alerts_table = "meter_alerts_int_test"
@@ -128,6 +129,22 @@ class BaseSnowflakeIntegrationTestCase(unittest.TestCase):
         self.cs.execute(f"SELECT COUNT(*) FROM {table_name}")
         result = self.cs.fetchone()[0]
         self.assertEqual(result, expected_number_of_rows)
+
+    def _use_org_timezone(self, tz_name: str):
+        self.snowflake_sink.org_timezone = pytz.timezone(tz_name)
+        self.addCleanup(setattr, self.snowflake_sink, "org_timezone", pytz.UTC)
+
+    def _insert_reads_at(self, device_id: str, flowtimes_and_values):
+        self.snowflake_sink._upsert_reads(
+            [
+                self._create_read(
+                    device_id=device_id, flowtime=flowtime, interval_value=value
+                )
+                for flowtime, value in flowtimes_and_values
+            ],
+            self.conn,
+            table_name=self.test_readings_table,
+        )
 
     def _insert_reading_streak(
         self,
@@ -699,6 +716,63 @@ class TestSnowflakeDailyUsageThresholdAlerts(BaseSnowflakeIntegrationTestCase):
         )
         self.assertEqual(self.cs.fetchone()[0], 1)
 
+    def test_usage_split_across_utc_days_but_under_threshold_in_local_day_does_not_alert(
+        self,
+    ):
+        self._use_org_timezone("America/Los_Angeles")
+        device_id = "pacific_under_threshold_device"
+        # Threshold is 10 CF. The UTC day Dec 16 totals 12 CF, but 6 CF falls on the Pacific evening
+        # of Dec 15 and 6 CF on Pacific Dec 16.
+        self._insert_reads_at(
+            device_id,
+            [
+                (datetime.datetime(2026, 12, 16, 6, 0, tzinfo=pytz.UTC), 6),
+                (datetime.datetime(2026, 12, 16, 20, 0, tzinfo=pytz.UTC), 6),
+                (datetime.datetime(2026, 12, 17, 12, 0, tzinfo=pytz.UTC), 0.1),
+            ],
+        )
+
+        self.snowflake_sink._upsert_daily_usage_threshold_alerts(
+            self.conn,
+            datetime.datetime(2026, 12, 15, tzinfo=pytz.UTC),
+            datetime.datetime(2026, 12, 17, 17, 0, tzinfo=pytz.UTC),
+            org_id="org1",
+            meter_alerts_table_name=self.test_meter_alerts_table,
+            readings_table_name=self.test_readings_table,
+        )
+
+        self._assert_num_rows(self.test_meter_alerts_table, 0)
+
+    def test_usage_over_threshold_in_local_day_alerts_when_split_across_utc_days(
+        self,
+    ):
+        self._use_org_timezone("America/Los_Angeles")
+        device_id = "pacific_over_threshold_device"
+        # 6 CF at 3pm and 6 CF at 5pm Pacific on Dec 16 land on different UTC days, each under the 10 CF threshold.
+        self._insert_reads_at(
+            device_id,
+            [
+                (datetime.datetime(2026, 12, 16, 23, 0, tzinfo=pytz.UTC), 6),
+                (datetime.datetime(2026, 12, 17, 1, 0, tzinfo=pytz.UTC), 6),
+                (datetime.datetime(2026, 12, 17, 12, 0, tzinfo=pytz.UTC), 0.1),
+            ],
+        )
+
+        self.snowflake_sink._upsert_daily_usage_threshold_alerts(
+            self.conn,
+            datetime.datetime(2026, 12, 15, tzinfo=pytz.UTC),
+            datetime.datetime(2026, 12, 17, 17, 0, tzinfo=pytz.UTC),
+            org_id="org1",
+            meter_alerts_table_name=self.test_meter_alerts_table,
+            readings_table_name=self.test_readings_table,
+        )
+
+        self._assert_num_rows(self.test_meter_alerts_table, 1)
+        self.cs.execute(f"SELECT start_time FROM {self.test_meter_alerts_table}")
+        self.assertEqual(
+            self.cs.fetchone()[0], datetime.datetime(2026, 12, 16, tzinfo=pytz.UTC)
+        )
+
 
 class TestSnowflakeHighDailyUsageForContactPersonAlerts(
     BaseSnowflakeIntegrationTestCase
@@ -1030,6 +1104,69 @@ class TestSnowflakeHighDailyUsageForContactPersonAlerts(
             f"SELECT start_time, end_time FROM {self.test_meter_alerts_table}"
         )
         self.assertEqual(self.cs.fetchone(), original_alert)
+
+    def test_account_threshold_usage_split_across_utc_days_but_under_threshold_in_local_day_does_not_alert(
+        self,
+    ):
+        self._use_org_timezone("America/Los_Angeles")
+        device_id = "pacific_under_threshold_device"
+        self._set_thresholds(
+            {device_id: AccountHighUsageThreshold(threshold=10, unit="CF")}
+        )
+        # Account threshold is 10 CF. The UTC day Dec 16 totals 12 CF, but 6 CF falls on the Pacific evening
+        # of Dec 15 and 6 CF on Pacific Dec 16.
+        self._insert_reads_at(
+            device_id,
+            [
+                (datetime.datetime(2026, 12, 16, 6, 0, tzinfo=pytz.UTC), 6),
+                (datetime.datetime(2026, 12, 16, 20, 0, tzinfo=pytz.UTC), 6),
+                (datetime.datetime(2026, 12, 17, 12, 0, tzinfo=pytz.UTC), 0.1),
+            ],
+        )
+
+        self.snowflake_sink._upsert_account_level_daily_usage_threshold_alerts(
+            self.conn,
+            datetime.datetime(2026, 12, 15, tzinfo=pytz.UTC),
+            datetime.datetime(2026, 12, 17, 17, 0, tzinfo=pytz.UTC),
+            org_id="org1",
+            meter_alerts_table_name=self.test_meter_alerts_table,
+            readings_table_name=self.test_readings_table,
+        )
+
+        self._assert_num_rows(self.test_meter_alerts_table, 0)
+
+    def test_account_threshold_usage_over_threshold_in_local_day_alerts_when_split_across_utc_days(
+        self,
+    ):
+        self._use_org_timezone("America/Los_Angeles")
+        device_id = "pacific_over_threshold_device"
+        self._set_thresholds(
+            {device_id: AccountHighUsageThreshold(threshold=10, unit="CF")}
+        )
+        # 6 CF at 3pm and 6 CF at 5pm Pacific on Dec 16 land on different UTC days, each under the 10 CF threshold.
+        self._insert_reads_at(
+            device_id,
+            [
+                (datetime.datetime(2026, 12, 16, 23, 0, tzinfo=pytz.UTC), 6),
+                (datetime.datetime(2026, 12, 17, 1, 0, tzinfo=pytz.UTC), 6),
+                (datetime.datetime(2026, 12, 17, 12, 0, tzinfo=pytz.UTC), 0.1),
+            ],
+        )
+
+        self.snowflake_sink._upsert_account_level_daily_usage_threshold_alerts(
+            self.conn,
+            datetime.datetime(2026, 12, 15, tzinfo=pytz.UTC),
+            datetime.datetime(2026, 12, 17, 17, 0, tzinfo=pytz.UTC),
+            org_id="org1",
+            meter_alerts_table_name=self.test_meter_alerts_table,
+            readings_table_name=self.test_readings_table,
+        )
+
+        self._assert_num_rows(self.test_meter_alerts_table, 1)
+        self.cs.execute(f"SELECT start_time FROM {self.test_meter_alerts_table}")
+        self.assertEqual(
+            self.cs.fetchone()[0], datetime.datetime(2026, 12, 16, tzinfo=pytz.UTC)
+        )
 
 
 class TestSnowflakeContinuousFlowAlerts(BaseSnowflakeIntegrationTestCase):
